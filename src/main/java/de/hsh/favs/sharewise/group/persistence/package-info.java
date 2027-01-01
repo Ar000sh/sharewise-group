@@ -1,4 +1,4 @@
 /**
- * The repositories of the service's own database. Empty until the module moves in.
+ * The repositories of the service's own database.
  */
 package de.hsh.favs.sharewise.group.persistence;

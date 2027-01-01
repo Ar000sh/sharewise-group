@@ -1,5 +1,5 @@
 /**
- * The aggregates and their rules, plain Java plus JPA annotations. Empty until the module
- * moves in.
+ * The group aggregate with its memberships and invitations and their rules, plain Java
+ * plus JPA annotations.
  */
 package de.hsh.favs.sharewise.group.domain;

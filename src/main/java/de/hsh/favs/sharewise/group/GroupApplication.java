@@ -4,8 +4,8 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 /**
- * The ShareWise group service. Until the group module of the modulith is moved in it
- * holds only the set-up of the service template (docs/MOVING.md).
+ * The ShareWise group service: groups, their memberships and invitations, and the facts
+ * about them that expense and settlement ask for.
  */
 @SpringBootApplication
 public class GroupApplication {

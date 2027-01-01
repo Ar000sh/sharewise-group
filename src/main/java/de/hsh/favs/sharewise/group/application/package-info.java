@@ -1,5 +1,4 @@
 /**
- * The services (one transaction per operation) and the message handlers. The ping example
- * shows how a service sends and receives; delete it when a module moves in.
+ * The use cases (one transaction per operation), the message handlers and the outbox.
  */
 package de.hsh.favs.sharewise.group.application;

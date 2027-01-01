@@ -33,8 +33,11 @@ spring:
 sharewise:
   messaging:
     service: group
+    # Events this service receives, one handler per type in application; the bodies:
+    # docs/specs/2026-12-20-microservices-tooling/messages.md of the sharewise repository. The checks
+    # group.check-expense and group.check-payment come on the command queue (group.commands) and need no entry here.
     consumes:
-      - group.pinged
+      - settlement.member-balance-status-changed
 
 management:
   endpoints:

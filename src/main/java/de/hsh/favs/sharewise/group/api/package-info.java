@@ -1,5 +1,6 @@
 /**
- * What other services may rely on: the records of the messages this service publishes
- * (interfaces, records and enumerations only). Empty until the module moves in.
+ * What the group did, as the records of its domain events, and the values they carry
+ * (interfaces, records and enumerations only). Other services receive them as messages
+ * (messages.md), never as Java classes.
  */
 package de.hsh.favs.sharewise.group.api;

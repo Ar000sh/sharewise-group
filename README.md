@@ -2,7 +2,16 @@
 
 The **group** service of ShareWise ("shared expenses made simple"), moved out of the modulith in [`Ar000sh/sharewise`](https://github.com/Ar000sh/sharewise). Port **8082**, database `sharewise_group`, image `ghcr.io/ar000sh/sharewise-group`.
 
-Until the module is moved in, this repository holds the service template: layers, token check, Flyway, the messaging library and a ping example. How to move the module in: [`docs/MOVING.md`](docs/MOVING.md).
+It owns groups, memberships and invitations, and answers the other services' questions about them:
+
+| | |
+|---|---|
+| HTTP | `/groups` with members, invitations and lifecycle, `/invitations`; the contract is `docs/api/openapi.yaml` in `sharewise` |
+| Answers | `group.check-expense` (expense) and `group.check-payment` (settlement) with the group's facts |
+| Sends | `group.created`, `group.member-joined`, `-promoted`, `-left`, `-removed`, `group.invitation-declined`, `group.closed-for-settlement`, `group.reopened`, `group.archived` |
+| Receives | `settlement.member-balance-status-changed`, until the saga replaces the balance flag |
+
+What is done and what is left of the move: [`docs/MOVING.md`](docs/MOVING.md). The design: `docs/specs/2027-01-01-move-group/design.md` in `sharewise`.
 
 ## Set up
 
