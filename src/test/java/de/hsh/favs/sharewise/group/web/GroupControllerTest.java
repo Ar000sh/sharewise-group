@@ -22,6 +22,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /** API contract of the group endpoints through the whole stack down to Postgres. */
@@ -128,6 +129,32 @@ class GroupControllerTest {
 			.andExpect(jsonPath("$.memberCount").value(2))
 			.andExpect(jsonPath("$.members[?(@.userId=='" + alice.idString() + "')].role").value("ADMIN"))
 			.andExpect(jsonPath("$.members[?(@.userId=='" + bob.idString() + "')].role").value("MEMBER"));
+	}
+
+	/**
+	 * Exactly the fields of docs/api/openapi.yaml (sharewise repository). The modulith's
+	 * MallorcaSliceTest checked this until the group module left it.
+	 */
+	@Test
+	void responsesCarryExactlyTheFieldsOfTheContract() throws Exception {
+		// given
+		UUID group = groups.groupWith(alice, "Shape", bob);
+
+		// when
+		JsonNode created = json.readTree(groups.body(groups.create(alice, "Shape")));
+		JsonNode detail = json.readTree(groups.body(groups.detail(group, alice)));
+		JsonNode invitation = json.readTree(groups.body(groups.createInvitation(group, alice, carol.id())));
+		JsonNode pending = json.readTree(groups.body(groups.pending(carol))).get(0);
+
+		// then
+		assertThat(created.propertyNames()).containsExactlyInAnyOrder("id", "name", "status", "memberCount");
+		assertThat(detail.propertyNames()).containsExactlyInAnyOrder("id", "name", "status", "memberCount", "members",
+				"formerMembers");
+		assertThat(detail.get("members").get(0).propertyNames()).containsExactlyInAnyOrder("userId", "role");
+		assertThat(invitation.propertyNames()).containsExactlyInAnyOrder("invitationId", "inviteeId", "expiresAt");
+		assertThat(pending.propertyNames()).containsExactlyInAnyOrder("invitationId", "group", "invitedBy", "role",
+				"expiresAt");
+		assertThat(pending.get("group").propertyNames()).containsExactlyInAnyOrder("id", "name");
 	}
 
 	@Test
