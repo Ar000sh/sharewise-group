@@ -42,10 +42,14 @@ public interface GroupRepository extends JpaRepository<Group, UUID> {
 	@Query("select g from Group g where g.id = :id")
 	Optional<Group> findByIdForUpdate(@Param("id") UUID id);
 
+	@Query("select distinct g.id from Group g join g.changes c where c.startedAt < :deadline")
+	List<UUID> findIdsWithChangesStartedBefore(@Param("deadline") Instant deadline);
+
 	@Query("""
 			select distinct g from Group g join g.memberships m
-			where m.userId = :userId and m.status = de.hsh.favs.sharewise.group.domain.MembershipStatus.ACTIVE
+			where m.userId = :userId
+			and m.status <> de.hsh.favs.sharewise.group.domain.MembershipStatus.FORMER_MEMBER
 			order by g.createdAt, g.id""")
-	List<Group> findAllByActiveMember(@Param("userId") UUID userId);
+	List<Group> findAllByMember(@Param("userId") UUID userId);
 
 }

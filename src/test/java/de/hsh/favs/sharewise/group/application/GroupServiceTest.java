@@ -98,7 +98,7 @@ class GroupServiceTest {
 	void listingReturnsTheGroupsOfTheCaller() {
 		// given
 		Group trip = new GroupFixture().withCreator(alice).build();
-		when(groups.findAllByActiveMember(alice.value())).thenReturn(List.of(trip));
+		when(groups.findAllByMember(alice.value())).thenReturn(List.of(trip));
 
 		// when / then
 		assertThat(service.listGroups(alice)).singleElement()

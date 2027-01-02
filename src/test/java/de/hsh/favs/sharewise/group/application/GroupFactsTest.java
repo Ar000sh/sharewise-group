@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import de.hsh.favs.sharewise.group.AccountFixture;
 import de.hsh.favs.sharewise.group.Messages;
 import de.hsh.favs.sharewise.group.ServiceIntegrationTest;
+import de.hsh.favs.sharewise.group.SettlementAnswers;
 import de.hsh.favs.sharewise.group.web.GroupRequests;
 import java.util.Map;
 import java.util.UUID;
@@ -78,7 +79,8 @@ class GroupFactsTest {
 	void aPersonWhoLeftIsNoActiveMember() throws Exception {
 		// given
 		UUID group = groups.groupWith(alice, "Mallorca 2027", bob);
-		groups.leave(group, bob).andExpect(status().isNoContent());
+		groups.leave(group, bob).andExpect(status().isAccepted());
+		new SettlementAnswers(messages, jdbc).confirms(group);
 
 		// when
 		JsonNode facts = checkExpense(group, alice, alice, alice, bob);

@@ -1,6 +1,8 @@
 package de.hsh.favs.sharewise.group.web;
 
+import de.hsh.favs.sharewise.group.Messages;
 import de.hsh.favs.sharewise.group.ServiceIntegrationTest;
+import de.hsh.favs.sharewise.group.SettlementAnswers;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasSize;
@@ -19,6 +21,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
@@ -35,7 +38,12 @@ class GroupControllerTest {
 	@Autowired
 	JdbcTemplate jdbc;
 
+	@Autowired
+	RabbitTemplate rabbit;
+
 	OutboxMessages outbox;
+
+	SettlementAnswers settlement;
 
 	@Autowired
 	JsonMapper json;
@@ -55,6 +63,7 @@ class GroupControllerTest {
 		carol = AccountFixture.signUp("Carol");
 		groups = new GroupRequests(mvc, json);
 		outbox = new OutboxMessages(jdbc, json);
+		settlement = new SettlementAnswers(new Messages(rabbit, jdbc), jdbc);
 	}
 
 	@Test
@@ -139,6 +148,8 @@ class GroupControllerTest {
 	void responsesCarryExactlyTheFieldsOfTheContract() throws Exception {
 		// given
 		UUID group = groups.groupWith(alice, "Shape", bob);
+		groups.leave(group, bob).andExpect(status().isAccepted());
+		settlement.confirms(group);
 
 		// when
 		JsonNode created = json.readTree(groups.body(groups.create(alice, "Shape")));
@@ -149,8 +160,9 @@ class GroupControllerTest {
 		// then
 		assertThat(created.propertyNames()).containsExactlyInAnyOrder("id", "name", "status", "memberCount");
 		assertThat(detail.propertyNames()).containsExactlyInAnyOrder("id", "name", "status", "memberCount", "members",
-				"formerMembers");
-		assertThat(detail.get("members").get(0).propertyNames()).containsExactlyInAnyOrder("userId", "role");
+				"formerMembers", "archiving");
+		assertThat(detail.get("members").get(0).propertyNames()).containsExactlyInAnyOrder("userId", "role", "status");
+		assertThat(detail.get("formerMembers").get(0).propertyNames()).containsExactlyInAnyOrder("userId", "role");
 		assertThat(invitation.propertyNames()).containsExactlyInAnyOrder("invitationId", "inviteeId", "expiresAt");
 		assertThat(pending.propertyNames()).containsExactlyInAnyOrder("invitationId", "group", "invitedBy", "role",
 				"expiresAt");
@@ -206,12 +218,13 @@ class GroupControllerTest {
 	}
 
 	@Test
-	void leavingIs204PublishesMemberLeftAndTheGroupListsThePersonAsFormerMember() throws Exception {
+	void afterLeavingMemberLeftIsPublishedAndTheGroupListsThePersonAsFormerMember() throws Exception {
 		// given
 		UUID group = groups.groupWith(alice, "Leave me", bob);
 
 		// when
-		groups.leave(group, bob).andExpect(status().isNoContent());
+		groups.leave(group, bob).andExpect(status().isAccepted());
+		settlement.confirms(group);
 
 		// then Bob is no longer in the group, but its detail still names him (R13)
 		groups.detail(group, alice)
@@ -235,12 +248,13 @@ class GroupControllerTest {
 	}
 
 	@Test
-	void anAdminRemovingAMemberIs204AndPublishesMemberRemoved() throws Exception {
+	void afterAnAdminRemovedAMemberMemberRemovedIsPublished() throws Exception {
 		// given
 		UUID group = groups.groupWith(alice, "Remove one", bob);
 
 		// when
-		groups.remove(group, alice, bob).andExpect(status().isNoContent());
+		groups.remove(group, alice, bob).andExpect(status().isAccepted());
+		settlement.confirms(group);
 
 		// then
 		groups.detail(group, alice).andExpect(jsonPath("$.formerMembers[0].userId").value(bob.idString()));
@@ -270,7 +284,8 @@ class GroupControllerTest {
 	void aRemovedPersonWhoIsInvitedAgainAndAcceptsIsAMemberAgain() throws Exception {
 		// given
 		UUID group = groups.groupWith(alice, "Come back", bob);
-		groups.remove(group, alice, bob).andExpect(status().isNoContent());
+		groups.remove(group, alice, bob).andExpect(status().isAccepted());
+		settlement.confirms(group);
 
 		// when
 		groups.accept(groups.invite(group, alice, bob), bob).andExpect(status().isOk());
@@ -324,13 +339,14 @@ class GroupControllerTest {
 	}
 
 	@Test
-	void archivingAClosedGroupIs200ArchivedAndAfterwardsEveryChangeIs409GroupArchived() throws Exception {
+	void afterArchivingAClosedGroupEveryChangeIs409GroupArchived() throws Exception {
 		// given
 		UUID group = groups.groupWith(alice, "Archive me", bob);
 		groups.close(group, alice).andExpect(status().isOk());
 
 		// when
-		groups.archive(group, alice).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ARCHIVED"));
+		groups.archive(group, alice).andExpect(status().isAccepted());
+		settlement.confirms(group);
 
 		// then
 		groups.reopen(group, alice)

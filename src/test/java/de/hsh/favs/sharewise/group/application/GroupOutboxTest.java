@@ -3,7 +3,9 @@ package de.hsh.favs.sharewise.group.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import de.hsh.favs.sharewise.group.Messages;
 import de.hsh.favs.sharewise.group.ServiceIntegrationTest;
+import de.hsh.favs.sharewise.group.SettlementAnswers;
 import de.hsh.favs.sharewise.group.OutboxMessages;
 import de.hsh.favs.sharewise.group.AccountFixture;
 import de.hsh.favs.sharewise.group.web.GroupRequests;
@@ -11,6 +13,7 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
@@ -33,7 +36,12 @@ class GroupOutboxTest {
 	@Autowired
 	JdbcTemplate jdbc;
 
+	@Autowired
+	RabbitTemplate rabbit;
+
 	OutboxMessages outbox;
+
+	SettlementAnswers settlement;
 
 	GroupRequests groups;
 
@@ -44,6 +52,7 @@ class GroupOutboxTest {
 	@BeforeEach
 	void setUp() throws Exception {
 		outbox = new OutboxMessages(jdbc, json);
+		settlement = new SettlementAnswers(new Messages(rabbit, jdbc), jdbc);
 		groups = new GroupRequests(mvc, json);
 		alice = AccountFixture.signUp("Alice");
 		bob = AccountFixture.signUp("Bob");
@@ -134,7 +143,8 @@ class GroupOutboxTest {
 		UUID group = groups.groupWith(alice, "Mallorca 2027", bob);
 
 		// when
-		groups.remove(group, alice, bob).andExpect(status().isNoContent());
+		groups.remove(group, alice, bob).andExpect(status().isAccepted());
+		settlement.confirms(group);
 
 		// then
 		JsonNode body = outbox.only("group.member-removed", group, "groupId", "groupName", "userId", "removedBy");
@@ -149,7 +159,8 @@ class GroupOutboxTest {
 		UUID group = groups.groupWith(alice, "Mallorca 2027", bob);
 
 		// when
-		groups.leave(group, bob).andExpect(status().is2xxSuccessful());
+		groups.leave(group, bob).andExpect(status().isAccepted());
+		settlement.confirms(group);
 
 		// then
 		JsonNode body = outbox.only("group.member-left", group, "groupId", "groupName", "userId");
@@ -162,13 +173,15 @@ class GroupOutboxTest {
 		// given Carol was a member and has left
 		AccountFixture carol = AccountFixture.signUp("Carol");
 		UUID group = groups.groupWith(alice, "Mallorca 2027", bob, carol);
-		groups.leave(group, carol).andExpect(status().is2xxSuccessful());
+		groups.leave(group, carol).andExpect(status().isAccepted());
+		settlement.confirms(group);
 
 		// when
 		groups.close(group, alice).andExpect(status().isOk());
 		groups.reopen(group, alice).andExpect(status().isOk());
 		groups.close(group, alice).andExpect(status().isOk());
-		groups.archive(group, alice).andExpect(status().isOk());
+		groups.archive(group, alice).andExpect(status().isAccepted());
+		settlement.confirms(group);
 
 		// then
 		assertThat(outbox.of("group.closed-for-settlement", group)).hasSize(2)
