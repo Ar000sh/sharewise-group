@@ -7,6 +7,7 @@ import de.hsh.favs.sharewise.group.domain.Group;
 import de.hsh.favs.sharewise.group.domain.GroupName;
 import de.hsh.favs.sharewise.group.domain.Invitation;
 import de.hsh.favs.sharewise.group.domain.Membership;
+import de.hsh.favs.sharewise.group.domain.MembershipStatus;
 import de.hsh.favs.sharewise.group.persistence.GroupRepository;
 import de.hsh.favs.sharewise.group.domain.DomainException;
 import de.hsh.favs.sharewise.group.domain.ErrorCode;
@@ -22,7 +23,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Use cases of the group aggregate: load it, let it enforce the rules, save it, publish
- * the events it returned.
+ * the events it returned. Leaving, removing and archiving are in
+ * {@link MembershipChangeService}.
  */
 @Service
 public class GroupService {
@@ -33,25 +35,25 @@ public class GroupService {
 	/**
 	 * A read snapshot taken inside the transaction, so callers never touch lazy state.
 	 */
-	public record GroupView(GroupId id, GroupName name, GroupStatus status, List<MembershipView> memberships,
-			List<MembershipView> formerMemberships) {
+	public record GroupView(GroupId id, GroupName name, GroupStatus status, boolean archiving,
+			List<MembershipView> memberships, List<MembershipView> formerMemberships) {
 
 		public int memberCount() {
 			return memberships.size();
 		}
 
 		static GroupView of(Group group) {
-			return new GroupView(group.groupId(), group.name(), group.status(),
-					group.activeMemberships().stream().map(MembershipView::of).toList(),
+			return new GroupView(group.groupId(), group.name(), group.status(), group.isArchiving(),
+					group.currentMemberships().stream().map(MembershipView::of).toList(),
 					group.formerMemberships().stream().map(MembershipView::of).toList());
 		}
 
 	}
 
-	public record MembershipView(UserId userId, GroupRole role) {
+	public record MembershipView(UserId userId, GroupRole role, MembershipStatus status) {
 
 		static MembershipView of(Membership membership) {
-			return new MembershipView(membership.userId(), membership.role());
+			return new MembershipView(membership.userId(), membership.role(), membership.status());
 		}
 
 	}
@@ -93,10 +95,10 @@ public class GroupService {
 		return GroupView.of(creation.group());
 	}
 
-	/** The groups the caller is an active member of, oldest first. */
+	/** The groups the caller belongs to, oldest first. */
 	@Transactional(readOnly = true)
 	public List<GroupView> listGroups(UserId caller) {
-		return groups.findAllByActiveMember(caller.value()).stream().map(GroupView::of).toList();
+		return groups.findAllByMember(caller.value()).stream().map(GroupView::of).toList();
 	}
 
 	/**
@@ -107,7 +109,7 @@ public class GroupService {
 	@Transactional(readOnly = true)
 	public GroupView getGroup(GroupId groupId, UserId caller) {
 		Group group = groups.findById(groupId.value()).orElseThrow(GroupService::groupNotFound);
-		if (!group.hasActiveMember(caller)) {
+		if (!group.hasMember(caller)) {
 			throw new DomainException(ErrorCode.NOT_A_MEMBER, "You are not a member of this group");
 		}
 		return GroupView.of(group);
@@ -142,33 +144,7 @@ public class GroupService {
 		Group group = lockedGroup(groupId.value());
 		var promoted = group.promoteToAdmin(user, caller, clock.instant());
 		outbox.send(group, promoted);
-		return new MembershipView(user, GroupRole.ADMIN);
-	}
-
-	/**
-	 * The caller leaves the group (J10). The group row is locked, so the balance flag and
-	 * the admin count cannot change between the checks and the save (R11, R12).
-	 * @throws DomainException GROUP_NOT_FOUND, NOT_A_MEMBER, BALANCE_NOT_ZERO or
-	 * LAST_ADMIN
-	 */
-	@Transactional
-	public void leaveGroup(GroupId groupId, UserId caller) {
-		Group group = lockedGroup(groupId.value());
-		var left = group.leaveGroup(caller, clock.instant());
-		outbox.send(group, left);
-	}
-
-	/**
-	 * An admin removes another member (J11). The group row is locked, so two admins
-	 * removing the same member are serialized and the second gets MEMBER_NOT_FOUND.
-	 * @throws DomainException GROUP_NOT_FOUND, NOT_A_MEMBER, NOT_AN_ADMIN,
-	 * CANNOT_REMOVE_YOURSELF, MEMBER_NOT_FOUND or BALANCE_NOT_ZERO
-	 */
-	@Transactional
-	public void removeMember(GroupId groupId, UserId caller, UserId member) {
-		Group group = lockedGroup(groupId.value());
-		var removed = group.removeMember(member, caller, clock.instant());
-		outbox.send(group, removed);
+		return new MembershipView(user, GroupRole.ADMIN, MembershipStatus.ACTIVE);
 	}
 
 	/**
@@ -199,20 +175,6 @@ public class GroupService {
 	}
 
 	/**
-	 * An admin archives a closed group whose balances are all 0 (J13). The group row is
-	 * locked, so the balance flags cannot change between the check and the save.
-	 * @throws DomainException GROUP_NOT_FOUND, NOT_A_MEMBER, NOT_AN_ADMIN,
-	 * GROUP_ARCHIVED, GROUP_NOT_CLOSED or BALANCE_NOT_ZERO
-	 */
-	@Transactional
-	public GroupView archiveGroup(GroupId groupId, UserId caller) {
-		Group group = lockedGroup(groupId.value());
-		var archived = group.archiveGroup(caller, clock.instant());
-		outbox.send(group, archived);
-		return GroupView.of(group);
-	}
-
-	/**
 	 * Joins the caller to the group the invitation belongs to. The group row is locked
 	 * while the rules run, so two simultaneous answers to the same invitation cannot both
 	 * pass.
@@ -226,20 +188,6 @@ public class GroupService {
 		groups.saveAndFlush(group);
 		outbox.send(group, joined);
 		return GroupView.of(group);
-	}
-
-	/**
-	 * Follows the ledger's balance status of one member (R11, D12). The group row is
-	 * locked, so two status events for the same member cannot both pass the "is it newer"
-	 * check. An unknown group is ignored: the event cannot be acted on and redelivering
-	 * it would not help.
-	 */
-	@Transactional
-	public void updateBalanceStatus(GroupId groupId, UserId member, boolean hasZeroBalance, Instant occurredAt) {
-		groups.findByIdForUpdate(groupId.value()).ifPresent(group -> {
-			group.updateBalanceStatus(member, hasZeroBalance, occurredAt);
-			groups.save(group);
-		});
 	}
 
 	/**

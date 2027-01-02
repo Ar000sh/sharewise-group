@@ -9,8 +9,12 @@ import de.hsh.favs.sharewise.group.api.MemberJoined;
 import de.hsh.favs.sharewise.group.api.MemberLeft;
 import de.hsh.favs.sharewise.group.api.MemberPromoted;
 import de.hsh.favs.sharewise.group.api.MemberRemoved;
+import de.hsh.favs.sharewise.group.api.MembershipChangeOutcome;
+import de.hsh.favs.sharewise.group.api.MembershipChangeRefused;
+import de.hsh.favs.sharewise.group.api.MembershipChangeType;
 import de.hsh.favs.sharewise.group.domain.Group;
 import de.hsh.favs.sharewise.group.domain.Membership;
+import de.hsh.favs.sharewise.group.domain.MembershipChange;
 import de.hsh.favs.sharewise.group.domain.UserId;
 import de.hsh.favs.sharewise.messaging.Outbox;
 import java.util.List;
@@ -75,6 +79,29 @@ class GroupOutbox {
 				new GroupArchivedBody(id(group), name(group), event.archivedBy().value(), activeMembers(group)));
 	}
 
+	/** Tells everybody how a checked change ended. */
+	void send(Group group, MembershipChangeOutcome outcome) {
+		switch (outcome) {
+			case MemberLeft left -> send(group, left);
+			case MemberRemoved removed -> send(group, removed);
+			case GroupArchived archived -> send(group, archived);
+			case MembershipChangeRefused refused ->
+				outbox.event("group.membership-change-refused", 1, new MembershipChangeRefusedBody(id(group),
+						name(group), refused.requestedBy().value(), refused.change().name(), refused.reason().name()));
+		}
+	}
+
+	/**
+	 * Asks settlement whether the change may happen; the answer carries the change's id
+	 * back as the correlation id. An archive is about everybody in the group.
+	 */
+	void askForZeroBalance(Group group, MembershipChange change) {
+		List<UUID> members = change.change() == MembershipChangeType.ARCHIVE ? activeMembers(group)
+				: List.of(change.member().value());
+		outbox.command("settlement", "settlement.confirm-zero-balance", 1,
+				new ConfirmZeroBalanceBody(id(group), members, change.bookingReferences()), change.id().toString());
+	}
+
 	private static UUID id(Group group) {
 		return group.groupId().value();
 	}
@@ -84,7 +111,7 @@ class GroupOutbox {
 	}
 
 	private static List<UUID> activeMembers(Group group) {
-		return group.activeMemberships().stream().map(Membership::userId).map(UserId::value).toList();
+		return group.currentMemberships().stream().map(Membership::userId).map(UserId::value).toList();
 	}
 
 	private static UUID valueOrNull(UserId user) {
@@ -108,6 +135,13 @@ class GroupOutbox {
 	}
 
 	private record MemberLeftBody(UUID groupId, String groupName, UUID userId) {
+	}
+
+	private record MembershipChangeRefusedBody(UUID groupId, String groupName, UUID userId, String change,
+			String reason) {
+	}
+
+	private record ConfirmZeroBalanceBody(UUID groupId, List<UUID> members, List<UUID> bookingReferences) {
 	}
 
 	private record GroupClosedForSettlementBody(UUID groupId, String groupName, UUID closedBy,

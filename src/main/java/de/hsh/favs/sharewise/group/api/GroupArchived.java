@@ -9,6 +9,6 @@ import java.time.Instant;
  * who archived it, or null when it happened automatically because the last balance
  * reached 0 (L5).
  */
-public record GroupArchived(GroupId groupId, UserId archivedBy, Instant occurredAt) {
+public record GroupArchived(GroupId groupId, UserId archivedBy, Instant occurredAt) implements MembershipChangeOutcome {
 
 }

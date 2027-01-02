@@ -1,6 +1,6 @@
 server:
-  # One fixed port per service everywhere (local, CI, production), so the services run next to each other and the
-  # modulith (8080): account 8081, group 8082, expense 8083, settlement 8084, notification 8085.
+  # One fixed port per service everywhere (local, CI, production), so the services run next to each
+  # other: account 8081, group 8082, expense 8083, settlement 8084, notification 8085.
   port: 8082
 
 spring:
@@ -35,8 +35,10 @@ sharewise:
     service: group
     # Events this service receives, one handler per type in application; the bodies:
     # docs/specs/2026-12-20-microservices-tooling/messages.md of the sharewise repository. The checks
-    # group.check-expense and group.check-payment come on the command queue (group.commands) and need no entry here.
+    # group.check-expense and group.check-payment and the answers to the saga come on the command queue (group.commands) and need no entry here.
     consumes:
+      - expense.rejected
+      # transitional, ignored; goes when settlement stops sending it
       - settlement.member-balance-status-changed
 
 management:

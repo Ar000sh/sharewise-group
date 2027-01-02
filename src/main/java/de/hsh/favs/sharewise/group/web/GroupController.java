@@ -2,6 +2,7 @@ package de.hsh.favs.sharewise.group.web;
 
 import de.hsh.favs.sharewise.group.api.InvitationId;
 import de.hsh.favs.sharewise.group.application.GroupService;
+import de.hsh.favs.sharewise.group.application.MembershipChangeService;
 import de.hsh.favs.sharewise.group.domain.GroupName;
 import de.hsh.favs.sharewise.group.domain.GroupId;
 import de.hsh.favs.sharewise.group.domain.UserId;
@@ -24,8 +25,11 @@ class GroupController {
 
 	private final GroupService groups;
 
-	GroupController(GroupService groups) {
+	private final MembershipChangeService changes;
+
+	GroupController(GroupService groups, MembershipChangeService changes) {
 		this.groups = groups;
+		this.changes = changes;
 	}
 
 	@PostMapping("/groups")
@@ -55,14 +59,14 @@ class GroupController {
 	@PostMapping("/groups/{groupId}/members/{userId}/promote")
 	GroupDetailResponse.MemberResponse promoteToAdmin(@PathVariable UUID groupId, @PathVariable UUID userId,
 			@AuthenticationPrincipal UserId caller) {
-		GroupService.MembershipView promoted = groups.promoteToAdmin(new GroupId(groupId), caller, new UserId(userId));
-		return new GroupDetailResponse.MemberResponse(userId, promoted.role());
+		return GroupDetailResponse.MemberResponse
+			.of(groups.promoteToAdmin(new GroupId(groupId), caller, new UserId(userId)));
 	}
 
 	@PostMapping("/groups/{groupId}/leave")
-	@ResponseStatus(HttpStatus.NO_CONTENT)
+	@ResponseStatus(HttpStatus.ACCEPTED)
 	void leaveGroup(@PathVariable UUID groupId, @AuthenticationPrincipal UserId caller) {
-		groups.leaveGroup(new GroupId(groupId), caller);
+		changes.requestLeave(new GroupId(groupId), caller);
 	}
 
 	@PostMapping("/groups/{groupId}/close")
@@ -76,14 +80,15 @@ class GroupController {
 	}
 
 	@PostMapping("/groups/{groupId}/archive")
-	GroupResponse archiveGroup(@PathVariable UUID groupId, @AuthenticationPrincipal UserId caller) {
-		return GroupResponse.of(groups.archiveGroup(new GroupId(groupId), caller));
+	@ResponseStatus(HttpStatus.ACCEPTED)
+	void archiveGroup(@PathVariable UUID groupId, @AuthenticationPrincipal UserId caller) {
+		changes.requestArchive(new GroupId(groupId), caller);
 	}
 
 	@DeleteMapping("/groups/{groupId}/members/{userId}")
-	@ResponseStatus(HttpStatus.NO_CONTENT)
+	@ResponseStatus(HttpStatus.ACCEPTED)
 	void removeMember(@PathVariable UUID groupId, @PathVariable UUID userId, @AuthenticationPrincipal UserId caller) {
-		groups.removeMember(new GroupId(groupId), caller, new UserId(userId));
+		changes.requestRemoval(new GroupId(groupId), caller, new UserId(userId));
 	}
 
 	@GetMapping("/invitations")

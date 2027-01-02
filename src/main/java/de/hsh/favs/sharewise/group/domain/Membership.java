@@ -32,22 +32,6 @@ public class Membership {
 	@Column(nullable = false)
 	private MembershipStatus status;
 
-	/**
-	 * Kept up to date from the settlement ledger through
-	 * {@code settlement.member-balance-status-changed} (D12); a member may only leave at
-	 * zero balance (R11).
-	 */
-	@Column(name = "has_zero_balance", nullable = false)
-	private boolean hasZeroBalance;
-
-	/**
-	 * When the ledger event that last set {@link #hasZeroBalance} occurred, or null
-	 * before the first one. Events arrive asynchronously and possibly out of order; an
-	 * older one must not override a newer one.
-	 */
-	@Column(name = "balance_status_at")
-	private Instant balanceStatusAt;
-
 	@Column(name = "joined_at", nullable = false)
 	private Instant joinedAt;
 
@@ -59,12 +43,21 @@ public class Membership {
 		this.userId = userId.value();
 		this.role = role;
 		this.status = MembershipStatus.ACTIVE;
-		this.hasZeroBalance = true;
 		this.joinedAt = joinedAt;
 	}
 
 	void promoteToAdmin() {
 		this.role = GroupRole.ADMIN;
+	}
+
+	/** Settlement is asked about the balance; the person still belongs to the group. */
+	void startLeaving() {
+		this.status = MembershipStatus.LEAVING;
+	}
+
+	/** The check refused: the person is an ordinary member again. */
+	void stay() {
+		this.status = MembershipStatus.ACTIVE;
 	}
 
 	/** The person is no longer in the group, but stays visible in old expenses (R13). */
@@ -75,8 +68,7 @@ public class Membership {
 	/**
 	 * A former member joins again through a new invitation: the same row becomes active
 	 * with the invitation's role and the new join time (one membership per person and
-	 * group, design 2026-11-28 M3). The balance flag is kept: it was zero when they left
-	 * (R11) and only the ledger changes it.
+	 * group, design 2026-11-28 M3).
 	 */
 	void rejoin(GroupRole role, Instant joinedAt) {
 		this.status = MembershipStatus.ACTIVE;
@@ -96,29 +88,18 @@ public class Membership {
 		return status;
 	}
 
-	public boolean hasZeroBalance() {
-		return hasZeroBalance;
-	}
-
 	public Instant joinedAt() {
 		return joinedAt;
 	}
 
-	public boolean isActiveMember() {
-		return status == MembershipStatus.ACTIVE;
+	/** ACTIVE or LEAVING: the person sees the group and is told what happens in it. */
+	public boolean belongsToGroup() {
+		return status != MembershipStatus.FORMER_MEMBER;
 	}
 
-	/**
-	 * Sets the flag unless a newer status is already stored. Equal instants apply, so a
-	 * later event with the same timestamp (a frozen clock) still wins. Called by the root
-	 * only.
-	 */
-	void updateBalanceStatus(boolean hasZeroBalance, Instant occurredAt) {
-		if (balanceStatusAt != null && occurredAt.isBefore(balanceStatusAt)) {
-			return;
-		}
-		this.hasZeroBalance = hasZeroBalance;
-		this.balanceStatusAt = occurredAt;
+	/** The person may act in the group and take part in new expenses. */
+	public boolean isActiveMember() {
+		return status == MembershipStatus.ACTIVE;
 	}
 
 }

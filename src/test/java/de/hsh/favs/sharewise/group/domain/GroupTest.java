@@ -6,7 +6,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import de.hsh.favs.sharewise.group.AccountFixture;
 import de.hsh.favs.sharewise.group.MutableClock;
-import de.hsh.favs.sharewise.group.api.GroupArchived;
 import de.hsh.favs.sharewise.group.api.GroupClosedForSettlement;
 import de.hsh.favs.sharewise.group.api.GroupCreated;
 import de.hsh.favs.sharewise.group.api.GroupReopened;
@@ -16,9 +15,7 @@ import de.hsh.favs.sharewise.group.api.InvitationDeclined;
 import de.hsh.favs.sharewise.group.api.InvitationId;
 import de.hsh.favs.sharewise.group.api.MemberInvited;
 import de.hsh.favs.sharewise.group.api.MemberJoined;
-import de.hsh.favs.sharewise.group.api.MemberLeft;
 import de.hsh.favs.sharewise.group.api.MemberPromoted;
-import de.hsh.favs.sharewise.group.api.MemberRemoved;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Currency;
@@ -59,7 +56,6 @@ class GroupTest {
 			assertThat(m.userId()).isEqualTo(alice);
 			assertThat(m.role()).isEqualTo(GroupRole.ADMIN);
 			assertThat(m.status()).isEqualTo(MembershipStatus.ACTIVE);
-			assertThat(m.hasZeroBalance()).isTrue();
 		});
 		assertThat(creation.groupCreated()).usingRecursiveComparison()
 			.isEqualTo(new GroupCreated(created.groupId(), alice, NOW));
@@ -419,63 +415,10 @@ class GroupTest {
 	}
 
 	@Test
-	void updateBalanceStatusSetsTheMemberFlagAndIsIdempotent() {
-		// given
-		Group trip = new GroupFixture().withCreator(alice).withMember(bob).build();
-
-		// when the same status arrives twice
-		trip.updateBalanceStatus(bob, false, NOW);
-		trip.updateBalanceStatus(bob, false, NOW);
-
-		// then only Bob's flag changed
-		assertThat(hasZeroBalance(trip, bob)).isFalse();
-		assertThat(hasZeroBalance(trip, alice)).isTrue();
-	}
-
-	@Test
-	void updateBalanceStatusIgnoresAUserWhoIsNotAMember() {
-		// given
-		UserId carol = AccountFixture.carol().userId();
-
-		// when
-		group.updateBalanceStatus(carol, false, NOW);
-
-		// then no membership appeared and nobody's flag changed
-		assertThat(group.memberships()).noneMatch(m -> m.userId().equals(carol));
-		assertThat(group.memberships()).allMatch(Membership::hasZeroBalance);
-	}
-
-	@Test
-	void anOlderStatusEventDoesNotOverrideANewerOne() {
-		// given Bob went non-zero at a later instant
-		Group trip = new GroupFixture().withCreator(alice).withMember(bob).build();
-		trip.updateBalanceStatus(bob, false, NOW.plusSeconds(10));
-
-		// when the older "zero" event arrives late
-		trip.updateBalanceStatus(bob, true, NOW);
-
-		// then the newer status stays
-		assertThat(hasZeroBalance(trip, bob)).isFalse();
-	}
-
-	@Test
-	void eventsWithTheSameTimestampApply() {
-		// given
-		Group trip = new GroupFixture().withCreator(alice).withMember(bob).build();
-		trip.updateBalanceStatus(bob, false, NOW);
-
-		// when a second event carries the same instant (a frozen clock)
-		trip.updateBalanceStatus(bob, true, NOW);
-
-		// then it is applied
-		assertThat(hasZeroBalance(trip, bob)).isTrue();
-	}
-
-	@Test
 	void aFormerMemberIsNeitherActiveNorCountedNorInTheMembershipView() {
 		// given
 		Group trip = new GroupFixture().withCreator(alice).withMember(bob).build();
-		Membership bobsMembership = trip.activeMemberships()
+		Membership bobsMembership = trip.currentMemberships()
 			.stream()
 			.filter(m -> m.userId().equals(bob))
 			.findFirst()
@@ -483,7 +426,7 @@ class GroupTest {
 		ReflectionTestUtils.setField(bobsMembership, "status", MembershipStatus.FORMER_MEMBER);
 
 		// when / then
-		assertThat(trip.activeMemberships()).extracting(Membership::userId).containsExactly(alice);
+		assertThat(trip.currentMemberships()).extracting(Membership::userId).containsExactly(alice);
 		assertThat(trip.hasActiveMember(bob)).isFalse();
 		assertThat(trip.memberCount()).isEqualTo(1);
 		assertThat(activeMembers(trip)).containsExactly(alice);
@@ -494,148 +437,10 @@ class GroupTest {
 	}
 
 	@Test
-	void aMemberAtZeroBalanceLeavesBecomesAFormerMemberAndMemberLeftIsReturned() {
-		// given
-		Group trip = new GroupFixture().withCreator(alice).withMember(bob).build();
-
-		// when
-		MemberLeft left = trip.leaveGroup(bob, NOW);
-
-		// then
-		assertThat(left).usingRecursiveComparison().isEqualTo(new MemberLeft(trip.groupId(), bob, NOW));
-		assertThat(trip.hasActiveMember(bob)).isFalse();
-		assertThat(trip.formerMemberships()).extracting(Membership::userId).containsExactly(bob);
-		assertThat(activeMembers(trip)).containsExactly(alice);
-	}
-
-	@Test
-	void aMemberWithABalanceCannotLeaveAndStaysActive() {
-		// given
-		Group trip = new GroupFixture().withCreator(alice).withMember(bob).build();
-		trip.updateBalanceStatus(bob, false, NOW);
-
-		// when / then
-		assertThatThrownBy(() -> trip.leaveGroup(bob, NOW)).isInstanceOfSatisfying(DomainException.class,
-				e -> assertThat(e.code()).isEqualTo(ErrorCode.BALANCE_NOT_ZERO));
-		assertThat(trip.hasActiveMember(bob)).isTrue();
-	}
-
-	@Test
-	void theLastAdminCannotLeaveWhileOtherMembersRemain() {
-		// given
-		Group trip = new GroupFixture().withCreator(alice).withMember(bob).build();
-
-		// when / then
-		assertThatThrownBy(() -> trip.leaveGroup(alice, NOW)).isInstanceOfSatisfying(DomainException.class,
-				e -> assertThat(e.code()).isEqualTo(ErrorCode.LAST_ADMIN));
-		assertThat(trip.hasActiveMember(alice)).isTrue();
-	}
-
-	@Test
-	void anAdminMayLeaveOnceAnotherMemberIsAdmin() {
-		// given
-		Group trip = new GroupFixture().withCreator(alice).withMember(bob).build();
-		trip.promoteToAdmin(bob, alice, NOW);
-
-		// when
-		trip.leaveGroup(alice, NOW);
-
-		// then
-		assertThat(admins(trip)).containsExactly(bob);
-	}
-
-	@Test
-	void theOnlyMemberMayLeave() {
-		// when
-		group.leaveGroup(alice, NOW);
-
-		// then
-		assertThat(group.activeMemberships()).isEmpty();
-	}
-
-	@Test
-	void somebodyWhoIsNotAMemberCannotLeave() {
-		// when / then
-		assertThatThrownBy(() -> group.leaveGroup(bob, NOW)).isInstanceOfSatisfying(DomainException.class,
-				e -> assertThat(e.code()).isEqualTo(ErrorCode.NOT_A_MEMBER));
-	}
-
-	@Test
-	void anAdminRemovesAMemberAtZeroBalanceAndMemberRemovedIsReturned() {
-		// given
-		Group trip = new GroupFixture().withCreator(alice).withMember(bob).build();
-
-		// when
-		MemberRemoved removed = trip.removeMember(bob, alice, NOW);
-
-		// then
-		assertThat(removed).usingRecursiveComparison().isEqualTo(new MemberRemoved(trip.groupId(), bob, alice, NOW));
-		assertThat(trip.hasActiveMember(bob)).isFalse();
-		assertThat(trip.formerMemberships()).extracting(Membership::userId).containsExactly(bob);
-	}
-
-	@Test
-	void aMemberWithABalanceCannotBeRemovedAndStays() {
-		// given
-		Group trip = new GroupFixture().withCreator(alice).withMember(bob).build();
-		trip.updateBalanceStatus(bob, false, NOW);
-
-		// when / then
-		assertThatThrownBy(() -> trip.removeMember(bob, alice, NOW)).isInstanceOfSatisfying(DomainException.class,
-				e -> assertThat(e.code()).isEqualTo(ErrorCode.BALANCE_NOT_ZERO));
-		assertThat(trip.hasActiveMember(bob)).isTrue();
-	}
-
-	@Test
-	void anAdminCannotRemoveAnotherAdminWhoStays() {
-		// given
-		Group trip = new GroupFixture().withCreator(alice).withMember(bob).build();
-		trip.promoteToAdmin(bob, alice, NOW);
-
-		// when / then
-		assertThatThrownBy(() -> trip.removeMember(bob, alice, NOW)).isInstanceOfSatisfying(DomainException.class,
-				e -> assertThat(e.code()).isEqualTo(ErrorCode.CANNOT_REMOVE_ADMIN));
-		assertThat(trip.hasActiveMember(bob)).isTrue();
-	}
-
-	@Test
-	void anAdminCannotRemoveThemselves() {
-		// given
-		Group trip = new GroupFixture().withCreator(alice).withMember(bob).build();
-
-		// when / then
-		assertThatThrownBy(() -> trip.removeMember(alice, alice, NOW)).isInstanceOfSatisfying(DomainException.class,
-				e -> assertThat(e.code()).isEqualTo(ErrorCode.CANNOT_REMOVE_YOURSELF));
-		assertThat(trip.hasActiveMember(alice)).isTrue();
-	}
-
-	@Test
-	void aMemberWhoIsNotAdminCannotRemoveAnybody() {
-		// given
-		Group trip = new GroupFixture().withCreator(alice).withMember(bob).withMember(carol).build();
-
-		// when / then
-		assertThatThrownBy(() -> trip.removeMember(carol, bob, NOW)).isInstanceOfSatisfying(DomainException.class,
-				e -> assertThat(e.code()).isEqualTo(ErrorCode.NOT_AN_ADMIN));
-		assertThat(trip.hasActiveMember(carol)).isTrue();
-	}
-
-	@Test
-	void removingSomebodyWhoIsNotAnActiveMemberIsMemberNotFound() {
-		// given
-		Group trip = new GroupFixture().withCreator(alice).withMember(bob).build();
-		trip.leaveGroup(bob, NOW);
-
-		// when / then
-		assertThatThrownBy(() -> trip.removeMember(bob, alice, NOW)).isInstanceOfSatisfying(DomainException.class,
-				e -> assertThat(e.code()).isEqualTo(ErrorCode.MEMBER_NOT_FOUND));
-	}
-
-	@Test
 	void aFormerMemberWhoAcceptsANewInvitationGetsTheSameMembershipBackWithTheNewRole() {
 		// given
 		Group trip = new GroupFixture().withCreator(alice).withMember(bob).build();
-		trip.leaveGroup(bob, NOW);
+		trip.completeChange(trip.requestLeave(bob, List.of(), NOW), NOW);
 		Instant later = NOW.plus(Duration.ofDays(2));
 		Invitation again = trip.inviteMember(bob, alice, GroupRole.ADMIN, later).invitation();
 
@@ -656,9 +461,8 @@ class GroupTest {
 	void anAdminClosesAnOpenGroupForSettlementAndExpensesAreFrozen() {
 		// given
 		Group trip = new GroupFixture().withCreator(alice).withMember(bob).build();
-		trip.updateBalanceStatus(bob, false, NOW);
 
-		// when closing does not need balances of 0 (L4)
+		// when
 		GroupClosedForSettlement closed = trip.closeForSettlement(alice, NOW);
 
 		// then
@@ -709,60 +513,25 @@ class GroupTest {
 	}
 
 	@Test
-	void anAdminArchivesAClosedGroupWhoseBalancesAreAllZero() {
-		// given
-		Group trip = new GroupFixture().withCreator(alice).withMember(bob).build();
-		trip.closeForSettlement(alice, NOW);
-
-		// when
-		GroupArchived archived = trip.archiveGroup(alice, NOW);
-
-		// then
-		assertThat(archived).usingRecursiveComparison().isEqualTo(new GroupArchived(trip.groupId(), alice, NOW));
-		assertThat(trip.status()).isEqualTo(GroupStatus.ARCHIVED);
-	}
-
-	@Test
-	void archivingWhileABalanceIsNotZeroIsRefusedAndTheGroupStaysClosed() {
-		// given
-		Group trip = new GroupFixture().withCreator(alice).withMember(bob).build();
-		trip.updateBalanceStatus(bob, false, NOW);
-		trip.closeForSettlement(alice, NOW);
-
-		// when / then
-		assertThatThrownBy(() -> trip.archiveGroup(alice, NOW)).isInstanceOfSatisfying(DomainException.class,
-				e -> assertThat(e.code()).isEqualTo(ErrorCode.BALANCE_NOT_ZERO));
-		assertThat(trip.status()).isEqualTo(GroupStatus.CLOSED_FOR_SETTLEMENT);
-	}
-
-	@Test
-	void archivingAnOpenGroupIsGroupNotClosed() {
-		// when / then
-		assertThatThrownBy(() -> group.archiveGroup(alice, NOW)).isInstanceOfSatisfying(DomainException.class,
-				e -> assertThat(e.code()).isEqualTo(ErrorCode.GROUP_NOT_CLOSED));
-		assertThat(group.status()).isEqualTo(GroupStatus.OPEN);
-	}
-
-	@Test
 	void anArchivedGroupRefusesEveryChange() {
 		// given
 		Group trip = new GroupFixture().withCreator(alice).withMember(bob).build();
 		trip.closeForSettlement(alice, NOW);
-		trip.archiveGroup(alice, NOW);
+		trip.completeChange(trip.requestArchive(alice, List.of(), NOW), NOW);
 
 		// when / then (L6)
 		assertThatThrownBy(() -> trip.closeForSettlement(alice, NOW)).isInstanceOfSatisfying(DomainException.class,
 				e -> assertThat(e.code()).isEqualTo(ErrorCode.GROUP_ARCHIVED));
 		assertThatThrownBy(() -> trip.reopenGroup(alice, NOW)).isInstanceOfSatisfying(DomainException.class,
 				e -> assertThat(e.code()).isEqualTo(ErrorCode.GROUP_ARCHIVED));
-		assertThatThrownBy(() -> trip.archiveGroup(alice, NOW)).isInstanceOfSatisfying(DomainException.class,
-				e -> assertThat(e.code()).isEqualTo(ErrorCode.GROUP_ARCHIVED));
+		assertThatThrownBy(() -> trip.requestArchive(alice, List.of(), NOW)).isInstanceOfSatisfying(
+				DomainException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.GROUP_ARCHIVED));
 		assertThatThrownBy(() -> trip.promoteToAdmin(bob, alice, NOW)).isInstanceOfSatisfying(DomainException.class,
 				e -> assertThat(e.code()).isEqualTo(ErrorCode.GROUP_ARCHIVED));
-		assertThatThrownBy(() -> trip.leaveGroup(bob, NOW)).isInstanceOfSatisfying(DomainException.class,
+		assertThatThrownBy(() -> trip.requestLeave(bob, List.of(), NOW)).isInstanceOfSatisfying(DomainException.class,
 				e -> assertThat(e.code()).isEqualTo(ErrorCode.GROUP_ARCHIVED));
-		assertThatThrownBy(() -> trip.removeMember(bob, alice, NOW)).isInstanceOfSatisfying(DomainException.class,
-				e -> assertThat(e.code()).isEqualTo(ErrorCode.GROUP_ARCHIVED));
+		assertThatThrownBy(() -> trip.requestRemoval(bob, alice, List.of(), NOW)).isInstanceOfSatisfying(
+				DomainException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.GROUP_ARCHIVED));
 		assertThat(trip.status()).isEqualTo(GroupStatus.ARCHIVED);
 		assertThat(activeMembers(trip)).containsExactlyInAnyOrder(alice, bob);
 	}
@@ -782,17 +551,8 @@ class GroupTest {
 		assertThat(open.status()).isEqualTo(InvitationStatus.PENDING);
 	}
 
-	private static boolean hasZeroBalance(Group group, UserId user) {
-		return group.memberships()
-			.stream()
-			.filter(m -> m.userId().equals(user))
-			.findFirst()
-			.orElseThrow()
-			.hasZeroBalance();
-	}
-
 	private static List<UserId> activeMembers(Group group) {
-		return group.activeMemberships().stream().map(Membership::userId).toList();
+		return group.currentMemberships().stream().map(Membership::userId).toList();
 	}
 
 	private static List<UserId> admins(Group group) {

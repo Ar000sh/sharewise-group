@@ -1,11 +1,13 @@
 package de.hsh.favs.sharewise.group.domain;
 
 /**
- * Whether a person is currently in the group. Leaving and removal turn ACTIVE into
- * FORMER_MEMBER; accepting a new invitation turns it back (design 2026-11-28 M3).
+ * Whether a person is currently in the group. Somebody who leaves or is removed is
+ * LEAVING while settlement checks their balance (R11); then they are a FORMER_MEMBER, or
+ * ACTIVE again when the check refuses. Accepting a new invitation turns a former member
+ * back (design 2026-11-28 M3).
  */
 public enum MembershipStatus {
 
-	ACTIVE, FORMER_MEMBER
+	ACTIVE, LEAVING, FORMER_MEMBER
 
 }
